@@ -20,16 +20,33 @@ Flujo:
    palabras anteriores (naranja) y posteriores (azul), mas un panel con el
    texto. Todo se guarda en output/.
 
+7. NUEVO: se envian la palabra y su ventana al CORE IA (Gemini), que corrige
+   el OCR, elige la traduccion segun el contexto (incluye expresiones como
+   "break up") y genera 2 ejemplos segun el nivel. El resultado completo se
+   guarda en output/resultado.json (y, con --audio, output/traduccion.mp3).
+
 Uso:
-    python finger_word_context.py              -> abre la webcam
-    python finger_word_context.py foto.jpg     -> usa una imagen existente
+    python finger_word_context.py                  -> abre la webcam
+    python finger_word_context.py foto.jpg         -> usa una imagen existente
+
+Opciones:
+    --direccion EN-ES | ES-EN     (por defecto EN-ES)
+    --nivel Basico | Intermedio | Avanzado   (por defecto Intermedio)
+    --sin-ejemplos                la palabra ya existe en el historial (nueva=false)
+    --audio                       genera tambien el MP3 con Cloud Text-to-Speech
+    --sin-ventana                 no abre la ventana de OpenCV (solo guarda archivos)
+
+Requiere la variable de entorno GEMINI_API_KEY (llave de Google AI Studio).
 """
 
+import argparse
 import os
 import sys
 import json
 import math
+import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 import cv2
@@ -47,6 +64,9 @@ from context_window import (
     extract_context_window,
     window_text_marked,
 )
+
+import core_ia  # CORE IA (Gemini)
+import tts      # Cloud Text-to-Speech (solo con --audio)
 
 
 # =========================================================================
@@ -114,6 +134,7 @@ def ensure_hand_model():
         print("Modelo descargado correctamente.")
 
 
+@lru_cache(maxsize=1)
 def get_vision_client():
     """Crea el cliente de Google Vision usando el service account local."""
     from google.oauth2 import service_account
@@ -126,6 +147,20 @@ def get_vision_client():
 
     # Si no hay archivo local, intenta con la variable de entorno estandar
     return gcv.ImageAnnotatorClient()
+
+
+@lru_cache(maxsize=1)
+def get_tts_client():
+    """Cliente de Cloud Text-to-Speech con el mismo service account de Vision."""
+    from google.cloud import texttospeech
+    from google.oauth2 import service_account
+
+    if os.path.exists(GOOGLE_CREDENTIALS_PATH):
+        creds = service_account.Credentials.from_service_account_file(
+            GOOGLE_CREDENTIALS_PATH
+        )
+        return texttospeech.TextToSpeechClient(credentials=creds)
+    return texttospeech.TextToSpeechClient()
 
 
 def capture_photo_from_webcam():
@@ -496,16 +531,45 @@ def compose_display(annotated, panel_fn):
 # MAIN
 # =========================================================================
 
+TZ_MX = timezone(timedelta(hours=-6))  # UTC-6, igual que el servidor
+
+
+def parse_args():
+    ap = argparse.ArgumentParser(
+        description="Palabra senalada + contexto -> CORE IA -> resultado.json")
+    ap.add_argument("imagen", nargs="?",
+                    help="ruta de una foto; si se omite se abre la webcam")
+    ap.add_argument("--direccion", default="EN-ES", type=str.upper,
+                    choices=list(core_ia.DIRECCIONES))
+    ap.add_argument("--nivel", default="Intermedio")
+    ap.add_argument("--sin-ejemplos", action="store_true",
+                    help="no generar ejemplos (la palabra ya esta en el historial)")
+    ap.add_argument("--audio", action="store_true",
+                    help="generar tambien output/traduccion.mp3")
+    ap.add_argument("--sin-ventana", action="store_true",
+                    help="no abrir la ventana de OpenCV")
+    args = ap.parse_args()
+    try:
+        args.nivel = core_ia.normalizar_nivel(args.nivel)
+    except ValueError as exc:
+        ap.error(str(exc))
+    return args
+
+
 def main():
+    args = parse_args()
+    nueva = not args.sin_ejemplos
+    t_start = time.perf_counter()
+    timings = {}
+
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     ensure_hand_model()
 
     # --- 1. Obtener la imagen (webcam o archivo dado por argumento) ---
-    if len(sys.argv) > 1:
-        image_path = sys.argv[1]
-        image = cv2.imread(image_path)
+    if args.imagen:
+        image = cv2.imread(args.imagen)
         if image is None:
-            print(f"No se pudo leer la imagen: {image_path}")
+            print(f"No se pudo leer la imagen: {args.imagen}")
             sys.exit(1)
     else:
         image = capture_photo_from_webcam()
@@ -518,11 +582,14 @@ def main():
 
     # --- 2. OCR: palabras en orden de lectura ---
     print("Corriendo OCR (Google Vision)...")
+    s = time.perf_counter()
     words = get_ocr_words(image)
+    timings["ocr"] = (time.perf_counter() - s) * 1000
     print(f"Se detectaron {len(words)} palabras.")
 
     # --- 3. MediaPipe: detectar punta del dedo indice ---
     print("Detectando mano...")
+    s = time.perf_counter()
     base_options = python.BaseOptions(model_asset_path=HAND_MODEL_PATH)
     options = mp_vision.HandLandmarkerOptions(
         base_options=base_options,
@@ -534,6 +601,7 @@ def main():
     )
     detector = mp_vision.HandLandmarker.create_from_options(options)
     fingertip = get_index_fingertip(image, detector)
+    timings["mediapipe"] = (time.perf_counter() - s) * 1000
 
     if fingertip is None:
         print("No se detecto ninguna mano en la imagen. Abortando.")
@@ -570,30 +638,74 @@ def main():
     print("  Ventana :", window_text_marked(window))
     print("  Posicion de la palabra en la ventana:", window["target_pos"])
 
-    # --- 6. Guardar resultados ---
+    # --- 6. CORE IA (Gemini): traduccion contextual + ejemplos ---
+    print(f"Consultando al CORE IA ({core_ia.config.GEMINI_MODEL}, "
+          f"{args.direccion}, nivel {args.nivel}, "
+          f"{'con' if nueva else 'sin'} ejemplos)...")
+    ia, ia_error = None, None
+    s = time.perf_counter()
+    try:
+        ia = core_ia.translate_with_context(
+            chosen["text"], window_text_marked(window),
+            args.direccion, args.nivel, nueva,
+        )
+    except core_ia.CoreIAError as exc:
+        ia_error = exc
+    timings["core_ia"] = (time.perf_counter() - s) * 1000
+
+    if ia_error:
+        print(f"  ERROR del CORE IA: {ia_error.code}: {ia_error.detail}")
+        if not core_ia.config.GEMINI_API_KEY:
+            print("  (Define GEMINI_API_KEY: en PowerShell  "
+                  "$env:GEMINI_API_KEY = \"tu_llave\")")
+    else:
+        print("--- Respuesta del CORE IA ---")
+        print("  Palabra   :", ia["palabra_corregida"] or chosen["text"])
+        if ia["expresion"]:
+            print("  Expresion :", ia["expresion"])
+        print("  Traduccion:", ia["traduccion_audible"])
+        if nueva:
+            print("  Ejemplo 1 :", ia["ejemplo_visual_1"],
+                  "->", ia["traduccion_ejemplo_1"])
+            print("  Ejemplo 2 :", ia["ejemplo_visual_2"],
+                  "->", ia["traduccion_ejemplo_2"])
+
+    # --- 7. (opcional) Audio de la traduccion ---
+    audio_path = None
+    if args.audio and ia:
+        s = time.perf_counter()
+        try:
+            lang_destino = core_ia.DIRECCIONES[args.direccion][2]
+            audio = tts.synthesize(ia["traduccion_audible"], lang_destino,
+                                   client=get_tts_client())
+            audio_path = os.path.join(OUTPUT_DIR, "traduccion.mp3")
+            with open(audio_path, "wb") as f:
+                f.write(audio)
+            print(f"Audio guardado en: {audio_path}")
+        except tts.TTSError as exc:
+            print(f"  ERROR de voz: {exc.detail}")
+        timings["tts"] = (time.perf_counter() - s) * 1000
+
+    # --- 8. Guardar imagenes ---
     crop = crop_word(image, chosen["bbox"])
-    crop_path = os.path.join(OUTPUT_DIR, "palabra_recortada.jpg")
-    cv2.imwrite(crop_path, crop)
+    cv2.imwrite(os.path.join(OUTPUT_DIR, "palabra_recortada.jpg"), crop)
 
     annotated = draw_context_image(image, words, fingertip, window)
-    debug_path = os.path.join(OUTPUT_DIR, "debug.jpg")
-    cv2.imwrite(debug_path, annotated)
+    cv2.imwrite(os.path.join(OUTPUT_DIR, "debug.jpg"), annotated)
 
     display = compose_display(
         annotated,
         lambda width: build_info_panel(width, chosen, window, distance),
     )
-    context_path = os.path.join(OUTPUT_DIR, "contexto.jpg")
-    cv2.imwrite(context_path, display)
+    cv2.imwrite(os.path.join(OUTPUT_DIR, "contexto.jpg"), display)
     print(f"Imagenes guardadas en: {OUTPUT_DIR}")
 
-    result_json = {
-        # campos de la version anterior
+    # --- 9. resultado.json: respuesta del CORE IA + datos de vision ---
+    vision_json = {
         "word": chosen["text"],
         "bbox": chosen["bbox"],
         "fingertip": fingertip,
         "distance_px": distance,
-        # campos nuevos
         "confidence": chosen["confidence"],
         "index": i,
         "paragraph_id": chosen["para_id"],
@@ -610,14 +722,51 @@ def main():
             ],
         },
     }
-    with open(os.path.join(OUTPUT_DIR, "resultado.json"), "w",
-              encoding="utf-8") as f:
-        json.dump(result_json, f, ensure_ascii=False, indent=2)
+    timings["total"] = (time.perf_counter() - t_start) * 1000
 
-    # --- 7. Mostrar en pantalla ---
-    cv2.imshow("Resultado (presiona cualquier tecla para cerrar)", display)
-    cv2.waitKey(0)
-    cv2.destroyAllWindows()
+    if ia:
+        header = {"status": "success"}
+        output = {
+            "palabra": ia["palabra_corregida"] or chosen["text"],
+            "palabra_ocr": chosen["text"],
+            "contexto": window["text"],
+            "expresion": ia["expresion"],
+            "traduccion_audible": ia["traduccion_audible"],
+            "ejemplo_visual_1": ia["ejemplo_visual_1"],
+            "traduccion_ejemplo_1": ia["traduccion_ejemplo_1"],
+            "ejemplo_visual_2": ia["ejemplo_visual_2"],
+            "traduccion_ejemplo_2": ia["traduccion_ejemplo_2"],
+            "confianza_ocr": round(chosen["confidence"], 4),
+            "timestamp": datetime.now(TZ_MX).isoformat(timespec="seconds"),
+        }
+        if audio_path:
+            output["audio_archivo"] = os.path.basename(audio_path)
+    else:
+        header = {"status": "failed", "codigo": ia_error.code}
+        output = {"audio_error": "Error en traducción",
+                  "detalle": ia_error.detail}
+
+    result_json = {
+        "header": header,
+        "output": output,
+        "parametros": {"direccion": args.direccion, "nivel": args.nivel,
+                       "nueva": nueva, "modelo": core_ia.config.GEMINI_MODEL},
+        "timings_ms": {k: round(v) for k, v in timings.items()},
+        "vision": vision_json,
+    }
+    json_path = os.path.join(OUTPUT_DIR, "resultado.json")
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(result_json, f, ensure_ascii=False, indent=2)
+    print(f"JSON guardado en: {json_path}  (total {timings['total']:.0f} ms)")
+
+    # --- 10. Mostrar en pantalla ---
+    if not args.sin_ventana:
+        cv2.imshow("Resultado (presiona cualquier tecla para cerrar)", display)
+        cv2.waitKey(0)
+        cv2.destroyAllWindows()
+
+    if ia_error:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

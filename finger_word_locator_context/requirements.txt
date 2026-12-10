@@ -1,5 +1,18 @@
-opencv-python
-numpy
-mediapipe
-google-cloud-vision
-pillow
+# Versiones probadas con Python 3.12 (la misma del Dockerfile)
+
+# --- procesamiento de imagen ---
+opencv-python==5.0.0.93
+numpy==2.5.4
+mediapipe==0.10.33
+pillow==13.0.0.post1
+
+# --- servicios de Google Cloud ---
+google-cloud-vision==3.16.0
+google-cloud-texttospeech==2.38.0
+google-genai==3.8.0
+
+# --- servidor (Cloud Run) ---
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
+python-multipart==0.0.34
+requests==2.34.2

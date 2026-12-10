@@ -1,0 +1,11 @@
+# Nunca subir credenciales: el repositorio es publico
+credentials/
+*.json.key
+service_account*.json
+.env
+
+output/
+__pycache__/
+*.pyc
+venv/
+.venv/

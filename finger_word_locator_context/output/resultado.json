@@ -1,59 +1,136 @@
 {
-  "word": "aws",
-  "bbox": [
-    [
-      256,
-      265
+  "header": {
+    "status": "success"
+  },
+  "output": {
+    "palabra": "PICKLE",
+    "palabra_ocr": "PICKLE",
+    "contexto": "PICKLE RICK LASER",
+    "expresion": "PICKLE RICK",
+    "traduccion_audible": "Pepinillo Rick",
+    "ejemplo_visual_1": "He watched the famous Pickle Rick episode last night.",
+    "traduccion_ejemplo_1": "Él vio el famoso episodio de Pepinillo Rick anoche.",
+    "ejemplo_visual_2": "She bought a funny Pickle Rick laser pointer.",
+    "traduccion_ejemplo_2": "Ella compró un divertido puntero láser de Pepinillo Rick.",
+    "confianza_ocr": 0.9879,
+    "timestamp": "2026-11-23T11:58:35-06:00",
+    "audio_archivo": "traduccion.mp3"
+  },
+  "parametros": {
+    "direccion": "EN-ES",
+    "nivel": "Intermedio",
+    "nueva": true,
+    "modelo": "gemini-3.5-flash-lite"
+  },
+  "timings_ms": {
+    "ocr": 402,
+    "mediapipe": 127,
+    "core_ia": 2337,
+    "tts": 510,
+    "total": 10245
+  },
+  "vision": {
+    "word": "PICKLE",
+    "bbox": [
+      [
+        84,
+        173
+      ],
+      [
+        204,
+        153
+      ],
+      [
+        212,
+        198
+      ],
+      [
+        92,
+        218
+      ]
     ],
-    [
-      388,
-      267
+    "fingertip": [
+      175,
+      233
     ],
-    [
-      387,
-      306
-    ],
-    [
-      255,
-      304
-    ]
-  ],
-  "fingertip": [
-    330,
-    322
-  ],
-  "distance_px": 16.861701017745617,
-  "confidence": 0.9847187399864197,
-  "index": 0,
-  "paragraph_id": 0,
-  "context": {
-    "words_per_side": 3,
-    "before": [],
-    "after": [],
-    "window_text": "aws",
-    "target_pos": 0,
-    "window_words": [
-      {
-        "text": "aws",
-        "bbox": [
-          [
-            256,
-            265
-          ],
-          [
-            388,
-            267
-          ],
-          [
-            387,
-            306
-          ],
-          [
-            255,
-            304
+    "distance_px": 28.44102480382682,
+    "confidence": 0.987932562828064,
+    "index": 0,
+    "paragraph_id": 0,
+    "context": {
+      "words_per_side": 3,
+      "before": [],
+      "after": [
+        "RICK",
+        "LASER"
+      ],
+      "window_text": "PICKLE RICK LASER",
+      "target_pos": 0,
+      "window_words": [
+        {
+          "text": "PICKLE",
+          "bbox": [
+            [
+              84,
+              173
+            ],
+            [
+              204,
+              153
+            ],
+            [
+              212,
+              198
+            ],
+            [
+              92,
+              218
+            ]
           ]
-        ]
-      }
-    ]
+        },
+        {
+          "text": "RICK",
+          "bbox": [
+            [
+              215,
+              151
+            ],
+            [
+              298,
+              137
+            ],
+            [
+              305,
+              183
+            ],
+            [
+              223,
+              196
+            ]
+          ]
+        },
+        {
+          "text": "LASER",
+          "bbox": [
+            [
+              301,
+              137
+            ],
+            [
+              360,
+              127
+            ],
+            [
+              368,
+              173
+            ],
+            [
+              309,
+              182
+            ]
+          ]
+        }
+      ]
+    }
   }
 }

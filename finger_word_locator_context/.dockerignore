@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+output/
+credentials/
+venv/
+.venv/
+.git/
+*.md
+test_ventana_contexto.py
+probar_servidor.py
