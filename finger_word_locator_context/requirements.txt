@@ -4,8 +4,7 @@
 opencv-python==5.0.0.93
 numpy==2.5.4
 mediapipe==0.10.33
-pillow==13.0.0.post1
-
+pillow==13.0.0
 # --- servicios de Google Cloud ---
 google-cloud-vision==3.16.0
 google-cloud-texttospeech==2.38.0
